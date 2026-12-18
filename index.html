@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>재고조사앱</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Malgun Gothic",sans-serif;background:#f4f6f5;color:#1c2b26}
+  header{background:#0e7c86;color:#fff;padding:16px}
+  header h1{margin:0;font-size:24px}
+  header p{margin:6px 0 0;font-size:13px;opacity:.92}
+  .sections{display:flex;gap:8px;padding:12px 12px 0;max-width:1200px;margin:0 auto}
+  .sections button{flex:1;padding:13px;font-size:16px;font-weight:700;border-radius:12px}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;padding:12px;background:transparent;max-width:1200px;margin:0 auto}
+  .toolbar input[type=search]{flex:1 1 160px;padding:10px;border:1px solid #b9c8c3;border-radius:10px;font-size:15px}
+  button{border:1px solid #0e7c86;background:#fff;color:#0e7c86;border-radius:10px;padding:9px 12px;font-size:14px;cursor:pointer}
+  button.primary,button.active{background:#0e7c86;color:#fff}
+  button.danger{border-color:#c0392b;color:#c0392b}
+  .shelves{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:0 12px 16px;max-width:1200px;margin:0 auto}
+  .shelf{background:#e8efed;border:2px solid #9db8b1;border-radius:12px;padding:8px;min-width:0}
+  .shelf h2{margin:2px 0 8px;font-size:16px;text-align:center}
+  .tier{background:#fff;border:1px solid #c8d6d1;border-radius:8px;margin-bottom:8px;padding:7px}
+  .tier h3{margin:0 0 6px;font-size:13px;color:#41635a}
+  .tier-body{height:168px;overflow:hidden}
+  .tier.expanded .tier-body{height:auto}
+  .item{display:flex;justify-content:space-between;gap:6px;padding:4px 2px;border-bottom:1px dotted #d5dfdb;font-size:13px;cursor:pointer;line-height:1.35}
+  .item:hover{background:#eef7f6}
+  .item .name{word-break:break-all}
+  .item .amt{white-space:nowrap;font-weight:600;color:#0b5c64}
+  .item.low .amt{color:#c0392b}
+  .empty{font-size:13px;color:#8aa39b;padding:4px 2px}
+  .more,.add-in-tier{width:100%;margin-top:6px;padding:6px;font-size:13px}
+  .add-in-tier{border-style:dashed}
+  @media(max-width:640px){
+    .shelves{gap:6px;padding:0 8px 12px}
+    .shelf{padding:5px}.shelf h2{font-size:14px}
+    .item{font-size:11.5px;flex-direction:column;gap:0}
+    .tier-body{height:190px}
+    .sections{gap:5px;padding:10px 8px 0}
+    .sections button{font-size:13px;padding:11px 2px}
+  }
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:20;padding:16px}
+  .modal-bg.open{display:flex}
+  .modal{background:#fff;border-radius:14px;padding:18px;width:100%;max-width:420px;max-height:90vh;overflow:auto}
+  .modal h2{margin:0 0 12px;font-size:18px}
+  .modal label{display:block;font-size:13px;font-weight:600;margin:12px 0 5px}
+  .modal input,.modal select{width:100%;padding:10px;border:1px solid #b9c8c3;border-radius:9px;font-size:15px}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  .types{display:flex;gap:6px}.types button{flex:1}
+  .modal-actions{display:flex;gap:8px;margin-top:18px}.modal-actions button{flex:1;padding:12px}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1c2b26;color:#fff;padding:11px 16px;border-radius:999px;font-size:14px;display:none;z-index:30;max-width:90vw;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>재고조사앱</h1>
+  <p id="modeText">불러오는 중…</p>
+</header>
+
+<nav class="sections" id="sectionTabs"></nav>
+
+<div class="toolbar">
+  <input type="search" id="search" placeholder="이 섹션에서 물품 이름 검색">
+  <button data-sort="category" class="sortBtn active">분류순</button>
+  <button data-sort="name" class="sortBtn">이름순</button>
+  <button data-sort="created" class="sortBtn">등록순</button>
+  <button id="addBtn" class="primary">+ 물품 추가</button>
+  <button id="csvBtn">엑셀(CSV) 내보내기</button>
+</div>
+
+<main class="shelves" id="shelves"></main>
+
+<div class="modal-bg" id="modalBg">
+  <div class="modal">
+    <h2 id="modalTitle">물품 추가</h2>
+    <label>섹션</label>
+    <select id="fSection"></select>
+    <label>위치</label>
+    <select id="fArea"></select>
+    <label>이름</label>
+    <input id="fName" placeholder="예: 코코베타인">
+    <label>양 종류</label>
+    <div class="types">
+      <button type="button" data-type="volume">총 용량</button>
+      <button type="button" data-type="weight">총 중량</button>
+      <button type="button" data-type="count">개수</button>
+    </div>
+    <label>양</label>
+    <div class="row">
+      <input id="fAmount" type="number" min="0" step="any" placeholder="예: 1.5">
+      <select id="fUnit"></select>
+    </div>
+    <label>재주문 기준 (선택, 같은 단위)</label>
+    <input id="fThreshold" type="number" min="0" step="any" placeholder="이 값 이하이면 빨갛게 표시">
+    <div class="modal-actions">
+      <button id="deleteBtn" class="danger" style="display:none">삭제</button>
+      <button id="cancelBtn">취소</button>
+      <button id="saveBtn" class="primary">저장</button>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script src="config.js"></script>
+<script>
+"use strict";
+const SECTIONS=["창고 A","창고 B","놀이방","건강관리실"];
+const AREAS=[
+ ["shelf1-top","1번 선반","위칸"],["shelf1-mid","1번 선반","중간칸"],["shelf1-bottom","1번 선반","아래칸"],
+ ["shelf2-top","2번 선반","위칸"],["shelf2-mid","2번 선반","중간칸"],["shelf2-bottom","2번 선반","아래칸"],
+ ["shelf3-top","3번 선반","위칸"],["shelf3-mid","3번 선반","중간칸"],["shelf3-bottom","3번 선반","아래칸"]
+];
+
+// 2026-12-18 기준 현재 재고. 전부 창고 A. 창고 B·놀이방·건강관리실은 빈 선반으로 시작.
+const SEED=[
+ ["shelf1-top","알란토인 분말",null,150,null],["shelf1-top","트레할로스",null,120,null],
+ ["shelf1-top","D-판테놀 USP",null,100,null],["shelf1-top","실크아미노산 분말",null,30,null],
+ ["shelf1-top","EM원액",2700,null,null],["shelf1-top","정제수",450,null,null],
+ ["shelf1-top","라벤더 플로럴워터",200,null,null],["shelf1-top","모발생장 컴플렉스",300,null,null],
+ ["shelf1-top","녹차추출물",1000,null,null],["shelf1-top","어성초 추출물",1000,null,null],
+ ["shelf1-top","창포추출물",250,null,null],["shelf1-top","병풀추출물",1000,null,null],
+ ["shelf1-top","에스피노질리아 추출물",250,null,null],["shelf1-top","D-판테놀 50%",250,null,null],
+ ["shelf1-top","어성초 워터",1000,null,null],
+ ["shelf1-mid","라우릴글루코사이드",null,3000,null],["shelf1-mid","데실글루코사이드(코나코파)",140,null,null],
+ ["shelf1-mid","실크아미노산 액상",430,null,null],
+ ["shelf1-bottom","LES(술포석시네이트)",7000,null,null],["shelf1-bottom","글리세린",5000,null,null],
+ ["shelf1-bottom","코코베타인",7000,null,null],["shelf1-bottom","애플워시",9000,null,null],
+ ["shelf1-bottom","잔탄검",null,1000,null],["shelf1-bottom","글루카메이트",null,500,null],
+ ["shelf1-bottom","폴리쿼터",null,200,null],
+ ["shelf2-top","500ml 둥근 용기 초록",null,null,10],["shelf2-top","500ml 사각 용기 투명",null,null,15],
+ ["shelf2-mid","350ml 둥근 용기 초록",null,null,165],
+ ["shelf2-bottom","100ml 둥근 용기 초록",null,null,18],
+ ["shelf3-top","비누베이스 화이트",null,null,9],["shelf3-top","비누베이스 투명",1000,null,null],
+ ["shelf3-top","비누베이스 크리스탈",null,null,1],
+ ["shelf3-mid","숍누들",null,2000,null]
+].map((r,i)=>({id:"seed-"+(i+1),section:"창고 A",area_key:r[0],name:r[1],total_volume_ml:r[2],
+  total_weight_g:r[3],quantity:r[4],unit:"개",reorder_threshold:null,
+  created_at:new Date(2026,11,18,0,i).toISOString()}));
+
+const CFG=window.APP_CONFIG||{};
+const SUPA_ON=!!(CFG.SUPABASE_URL&&CFG.SUPABASE_ANON_KEY&&
+  !CFG.SUPABASE_URL.includes("여기에")&&!CFG.SUPABASE_ANON_KEY.includes("여기에"));
+const LS_KEY="jaego-josa-items-v2";
+
+let items=[], currentSection="창고 A", sortMode="category", query="",
+    expanded=new Set(), editingId=null, formType="volume";
+
+function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.style.display="block";
+  clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",2600);}
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function trimNum(n){return String(Math.round(n*1000)/1000);}
+function fmtAmount(it){
+  if(it.total_volume_ml!=null){const v=+it.total_volume_ml;return "총 "+(v>=1000?trimNum(v/1000)+"L":trimNum(v)+"ml");}
+  if(it.total_weight_g!=null){const v=+it.total_weight_g;return "총 "+(v>=1000?trimNum(v/1000)+"kg":trimNum(v)+"g");}
+  return trimNum(+it.quantity||0)+(it.unit||"개");
+}
+function amountValue(it){
+  if(it.total_volume_ml!=null)return +it.total_volume_ml;
+  if(it.total_weight_g!=null)return +it.total_weight_g;
+  return +it.quantity||0;
+}
+function categoryOf(it){
+  const n=it.name;
+  if(it.total_weight_g!=null)return[8,"분말·중량"];
+  if(it.total_volume_ml==null)return[9,"개수 물품"];
+  if(n.includes("추출물"))return[0,"추출물"];
+  if(n.includes("워터")||n.includes("정제수"))return[1,"워터·정제수"];
+  if(n.includes("워시"))return[2,"워시"];
+  if(n.includes("베타인"))return[3,"베타인"];
+  if(n.includes("원액"))return[4,"원액"];
+  if(n.includes("컴플렉스"))return[5,"컴플렉스"];
+  if(n.includes("글루코사이드")||n.includes("LES")||n.includes("글리세린"))return[6,"계면활성·기타 원료"];
+  return[7,"기타 액체"];
+}
+function sorted(list){
+  const arr=[...list];
+  if(sortMode==="name")arr.sort((a,b)=>a.name.localeCompare(b.name,"ko"));
+  else if(sortMode==="created")arr.sort((a,b)=>String(a.created_at).localeCompare(String(b.created_at)));
+  else arr.sort((a,b)=>categoryOf(a)[0]-categoryOf(b)[0]||a.name.localeCompare(b.name,"ko"));
+  return arr;
+}
+
+// ---------- 저장소 ----------
+async function supaFetch(path,opts={}){
+  const res=await fetch(CFG.SUPABASE_URL.replace(/\/$/,"")+"/rest/v1/"+path,{
+    ...opts,headers:{apikey:CFG.SUPABASE_ANON_KEY,Authorization:"Bearer "+CFG.SUPABASE_ANON_KEY,
+      "Content-Type":"application/json",Prefer:"return=representation",...(opts.headers||{})}});
+  if(!res.ok)throw new Error("Supabase 오류 "+res.status+": "+(await res.text()));
+  return res.status===204?null:res.json();
+}
+function demoLoad(){
+  try{const raw=localStorage.getItem(LS_KEY);if(raw)return JSON.parse(raw);}catch(e){}
+  localStorage.setItem(LS_KEY,JSON.stringify(SEED));return JSON.parse(JSON.stringify(SEED));
+}
+function demoSave(){localStorage.setItem(LS_KEY,JSON.stringify(items));}
+async function load(){
+  try{
+    items=SUPA_ON?await supaFetch("items?select=*&order=created_at.asc"):demoLoad();
+    render();
+  }catch(e){console.error(e);toast("불러오기 실패: "+e.message);}
+}
+async function saveItem(payload){
+  if(SUPA_ON){
+    if(editingId)await supaFetch("items?id=eq."+encodeURIComponent(editingId),
+      {method:"PATCH",body:JSON.stringify(payload)});
+    else await supaFetch("items",{method:"POST",body:JSON.stringify(payload)});
+    await load();
+  }else{
+    if(editingId){const i=items.findIndex(x=>x.id===editingId);items[i]={...items[i],...payload};}
+    else items.push({id:"local-"+Date.now(),created_at:new Date().toISOString(),...payload});
+    demoSave();render();
+  }
+}
+async function removeItem(id){
+  if(SUPA_ON){await supaFetch("items?id=eq."+encodeURIComponent(id),{method:"DELETE"});await load();}
+  else{items=items.filter(x=>x.id!==id);demoSave();render();}
+}
+
+// ---------- 화면 ----------
+function renderTabs(){
+  const nav=document.getElementById("sectionTabs");nav.innerHTML="";
+  for(const sec of SECTIONS){
+    const count=items.filter(it=>(it.section||"창고 A")===sec).length;
+    const btn=document.createElement("button");
+    btn.textContent=sec+" ("+count+"종)";
+    btn.className=sec===currentSection?"active":"";
+    btn.onclick=()=>{currentSection=sec;expanded.clear();render();};
+    nav.appendChild(btn);
+  }
+}
+function render(){
+  document.getElementById("modeText").textContent=SUPA_ON
+    ?"팀 공유 모드 · 수정하면 팀원 화면에도 반영돼요 (5초마다 자동 새로고침)"
+    :"데모 모드 · 이 기기에만 저장돼요. config.js에 Supabase 키를 넣으면 팀 공유 모드가 돼요";
+  renderTabs();
+  const wrap=document.getElementById("shelves");wrap.innerHTML="";
+  for(let s=0;s<3;s++){
+    const shelf=document.createElement("section");shelf.className="shelf";
+    shelf.innerHTML="<h2>"+(s+1)+"번 선반</h2>";
+    for(const [key,,tierName] of AREAS.slice(s*3,s*3+3)){
+      const list=sorted(items.filter(it=>(it.section||"창고 A")===currentSection&&it.area_key===key&&
+        (!query||it.name.toLowerCase().includes(query))));
+      const expKey=currentSection+"|"+key;
+      const tier=document.createElement("div");
+      tier.className="tier"+(expanded.has(expKey)||query?" expanded":"");
+      const lines=list.length?list.map(it=>{
+        const low=it.reorder_threshold!=null&&amountValue(it)<=+it.reorder_threshold;
+        return `<div class="item${low?" low":""}" data-id="${esc(it.id)}">
+          <span class="name">${esc(it.name)}${low?" · 재주문":""}</span>
+          <span class="amt">${esc(fmtAmount(it))}</span></div>`;
+      }).join(""):'<div class="empty">비어 있음</div>';
+      tier.innerHTML=`<h3>${tierName} · ${list.length}종</h3><div class="tier-body">${lines}</div>`;
+      if(list.length>5&&!query){
+        const btn=document.createElement("button");btn.className="more";
+        btn.textContent=expanded.has(expKey)?"접기":`+${list.length-5}종 더보기`;
+        btn.onclick=()=>{expanded.has(expKey)?expanded.delete(expKey):expanded.add(expKey);render();};
+        tier.appendChild(btn);
+      }
+      const add=document.createElement("button");add.className="add-in-tier";add.textContent="+ 이 칸에 추가";
+      add.onclick=()=>openModal(null,key);
+      tier.appendChild(add);
+      shelf.appendChild(tier);
+    }
+    wrap.appendChild(shelf);
+  }
+  wrap.querySelectorAll(".item").forEach(el=>el.onclick=()=>{
+    const it=items.find(x=>String(x.id)===el.dataset.id);if(it)openModal(it);});
+}
+
+// ---------- 입력 폼 ----------
+const UNITS={volume:["ml","L"],weight:["g","kg"],count:["개","통","봉지","박스","병"]};
+function setType(t){
+  formType=t;
+  document.querySelectorAll("[data-type]").forEach(b=>b.classList.toggle("active",b.dataset.type===t));
+  document.getElementById("fUnit").innerHTML=UNITS[t].map(u=>`<option>${u}</option>`).join("");
+}
+document.querySelectorAll("[data-type]").forEach(b=>b.onclick=()=>setType(b.dataset.type));
+document.getElementById("fSection").innerHTML=SECTIONS.map(s=>`<option>${s}</option>`).join("");
+document.getElementById("fArea").innerHTML=AREAS.map(a=>`<option value="${a[0]}">${a[1]} ${a[2]}</option>`).join("");
+
+function openModal(it,presetArea){
+  editingId=it?it.id:null;
+  document.getElementById("modalTitle").textContent=it?"물품 수정":"물품 추가";
+  document.getElementById("deleteBtn").style.display=it?"":"none";
+  document.getElementById("fSection").value=it?(it.section||"창고 A"):currentSection;
+  document.getElementById("fArea").value=it?it.area_key:(presetArea||"shelf1-top");
+  document.getElementById("fName").value=it?it.name:"";
+  document.getElementById("fThreshold").value="";
+  if(it&&it.total_volume_ml!=null){setType("volume");
+    const v=+it.total_volume_ml,unit=v>=1000?"L":"ml";
+    document.getElementById("fUnit").value=unit;
+    document.getElementById("fAmount").value=unit==="L"?v/1000:v;
+    if(it.reorder_threshold!=null)document.getElementById("fThreshold").value=
+      unit==="L"?it.reorder_threshold/1000:it.reorder_threshold;
+  }else if(it&&it.total_weight_g!=null){setType("weight");
+    const v=+it.total_weight_g,unit=v>=1000?"kg":"g";
+    document.getElementById("fUnit").value=unit;
+    document.getElementById("fAmount").value=unit==="kg"?v/1000:v;
+    if(it.reorder_threshold!=null)document.getElementById("fThreshold").value=
+      unit==="kg"?it.reorder_threshold/1000:it.reorder_threshold;
+  }else if(it){setType("count");
+    document.getElementById("fUnit").value=UNITS.count.includes(it.unit)?it.unit:"개";
+    document.getElementById("fAmount").value=it.quantity??0;
+    if(it.reorder_threshold!=null)document.getElementById("fThreshold").value=it.reorder_threshold;
+  }else{setType("volume");document.getElementById("fAmount").value="";}
+  document.getElementById("modalBg").classList.add("open");
+}
+function closeModal(){document.getElementById("modalBg").classList.remove("open");}
+document.getElementById("cancelBtn").onclick=closeModal;
+document.getElementById("modalBg").addEventListener("click",e=>{if(e.target.id==="modalBg")closeModal();});
+document.getElementById("addBtn").onclick=()=>openModal(null);
+document.getElementById("deleteBtn").onclick=async()=>{
+  if(!editingId||!confirm("이 물품을 삭제할까요?"))return;
+  try{await removeItem(editingId);closeModal();toast("삭제했어요");}
+  catch(e){toast("삭제 실패: "+e.message);}
+};
+document.getElementById("saveBtn").onclick=async()=>{
+  const name=document.getElementById("fName").value.trim();
+  const amount=parseFloat(document.getElementById("fAmount").value);
+  const unit=document.getElementById("fUnit").value;
+  const thrRaw=document.getElementById("fThreshold").value;
+  if(!name)return toast("이름을 입력해 주세요");
+  if(isNaN(amount)||amount<0)return toast("양을 숫자로 입력해 주세요");
+  const mult=(unit==="L"||unit==="kg")?1000:1;
+  const payload={section:document.getElementById("fSection").value,
+    area_key:document.getElementById("fArea").value,name,
+    total_volume_ml:formType==="volume"?Math.round(amount*mult):null,
+    total_weight_g:formType==="weight"?Math.round(amount*mult):null,
+    quantity:formType==="count"?Math.round(amount):null,
+    unit:formType==="count"?unit:"개",
+    reorder_threshold:thrRaw===""?null:Math.round(parseFloat(thrRaw)*mult)};
+  try{await saveItem(payload);currentSection=payload.section;render();closeModal();toast("저장했어요");}
+  catch(e){toast("저장 실패: "+e.message);}
+};
+
+// ---------- 정렬/검색/CSV ----------
+document.querySelectorAll(".sortBtn").forEach(b=>b.onclick=()=>{
+  sortMode=b.dataset.sort;
+  document.querySelectorAll(".sortBtn").forEach(x=>x.classList.toggle("active",x===b));
+  render();
+});
+document.getElementById("search").addEventListener("input",e=>{
+  query=e.target.value.trim().toLowerCase();render();});
+document.getElementById("csvBtn").onclick=()=>{
+  const rows=[["섹션","선반","칸","분류","이름","양","재주문 기준"]];
+  for(const sec of SECTIONS)
+    for(const [key,shelf,tier] of AREAS)
+      for(const it of sorted(items.filter(x=>(x.section||"창고 A")===sec&&x.area_key===key)))
+        rows.push([sec,shelf,tier,categoryOf(it)[1],it.name,fmtAmount(it),
+          it.reorder_threshold==null?"":it.reorder_threshold]);
+  const csv="\ufeff"+rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(",")).join("\r\n");
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  a.download="재고조사_"+new Date().toISOString().slice(0,10)+".csv";a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+load();
+if(SUPA_ON)setInterval(()=>{if(!document.getElementById("modalBg").classList.contains("open"))load();},5000);
+</script>
+</body>
+</html>
