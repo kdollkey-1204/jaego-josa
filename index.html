@@ -45,7 +45,8 @@
   .modal{background:#fff;border-radius:14px;padding:18px;width:100%;max-width:420px;max-height:90vh;overflow:auto}
   .modal h2{margin:0 0 12px;font-size:18px}
   .modal label{display:block;font-size:13px;font-weight:600;margin:12px 0 5px}
-  .modal input,.modal select{width:100%;padding:10px;border:1px solid #b9c8c3;border-radius:9px;font-size:15px}
+  .modal input,.modal select,.modal textarea{width:100%;padding:10px;border:1px solid #b9c8c3;border-radius:9px;font-size:15px}
+  .item .memo{display:block;color:#6b7f78;font-size:11px;white-space:pre-wrap;word-break:break-all}
   .row{display:flex;gap:8px}.row>*{flex:1}
   .types{display:flex;gap:6px}.types button{flex:1}
   .modal-actions{display:flex;gap:8px;margin-top:18px}.modal-actions button{flex:1;padding:12px}
@@ -93,6 +94,8 @@
     </div>
     <label>재주문 기준 (선택, 같은 단위)</label>
     <input id="fThreshold" type="number" min="0" step="any" placeholder="이 값 이하이면 빨갛게 표시">
+    <label>메모 (선택)</label>
+    <textarea id="fMemo" rows="3" placeholder="예: 남은 양, 보관 위치, 주문 메모"></textarea>
     <div class="modal-actions">
       <button id="deleteBtn" class="danger" style="display:none">삭제</button>
       <button id="cancelBtn">취소</button>
@@ -202,9 +205,15 @@ async function load(){
 }
 async function saveItem(payload){
   if(SUPA_ON){
-    if(editingId)await supaFetch("items?id=eq."+encodeURIComponent(editingId),
-      {method:"PATCH",body:JSON.stringify(payload)});
-    else await supaFetch("items",{method:"POST",body:JSON.stringify(payload)});
+    const send=async(p)=>editingId
+      ?supaFetch("items?id=eq."+encodeURIComponent(editingId),{method:"PATCH",body:JSON.stringify(p)})
+      :supaFetch("items",{method:"POST",body:JSON.stringify(p)});
+    try{await send(payload);}
+    catch(e){
+      if(!/memo|PGRST204|schema cache/i.test(e.message))throw e;
+      const {memo,...rest}=payload; await send(rest);
+      toast("메모 저장 칸이 아직 없어 메모만 저장되지 않았어요");
+    }
     await load();
   }else{
     if(editingId){const i=items.findIndex(x=>x.id===editingId);items[i]={...items[i],...payload};}
@@ -240,14 +249,14 @@ function render(){
     shelf.innerHTML="<h2>"+(s+1)+"번 선반</h2>";
     for(const [key,,tierName] of AREAS.slice(s*3,s*3+3)){
       const list=sorted(items.filter(it=>(it.section||"창고 A")===currentSection&&it.area_key===key&&
-        (!query||it.name.toLowerCase().includes(query))));
+        (!query||it.name.toLowerCase().includes(query)||(it.memo||"").toLowerCase().includes(query))));
       const expKey=currentSection+"|"+key;
       const tier=document.createElement("div");
       tier.className="tier"+(expanded.has(expKey)||query?" expanded":"");
       const lines=list.length?list.map(it=>{
         const low=it.reorder_threshold!=null&&amountValue(it)<=+it.reorder_threshold;
         return `<div class="item${low?" low":""}" data-id="${esc(it.id)}">
-          <span class="name">${esc(it.name)}${low?" · 재주문":""}</span>
+          <span class="name">${esc(it.name)}${low?" · 재주문":""}${it.memo?`<span class="memo">${esc(it.memo)}</span>`:""}</span>
           <span class="amt">${esc(fmtAmount(it))}</span></div>`;
       }).join(""):'<div class="empty">비어 있음</div>';
       tier.innerHTML=`<h3>${tierName} · ${list.length}종</h3><div class="tier-body">${lines}</div>`;
@@ -286,6 +295,7 @@ function openModal(it,presetArea){
   document.getElementById("fSection").value=it?(it.section||"창고 A"):currentSection;
   document.getElementById("fArea").value=it?it.area_key:(presetArea||"shelf1-top");
   document.getElementById("fName").value=it?it.name:"";
+  document.getElementById("fMemo").value=it?(it.memo||""):"";
   document.getElementById("fThreshold").value="";
   if(it&&it.total_volume_ml!=null){setType("volume");
     const v=+it.total_volume_ml,unit=v>=1000?"L":"ml";
@@ -329,7 +339,8 @@ document.getElementById("saveBtn").onclick=async()=>{
     total_weight_g:formType==="weight"?Math.round(amount*mult):null,
     quantity:formType==="count"?Math.round(amount):null,
     unit:formType==="count"?unit:"개",
-    reorder_threshold:thrRaw===""?null:Math.round(parseFloat(thrRaw)*mult)};
+    reorder_threshold:thrRaw===""?null:Math.round(parseFloat(thrRaw)*mult),
+    memo:document.getElementById("fMemo").value.trim()||null};
   try{await saveItem(payload);currentSection=payload.section;render();closeModal();toast("저장했어요");}
   catch(e){toast("저장 실패: "+e.message);}
 };
@@ -343,12 +354,12 @@ document.querySelectorAll(".sortBtn").forEach(b=>b.onclick=()=>{
 document.getElementById("search").addEventListener("input",e=>{
   query=e.target.value.trim().toLowerCase();render();});
 document.getElementById("csvBtn").onclick=()=>{
-  const rows=[["섹션","선반","칸","분류","이름","양","재주문 기준"]];
+  const rows=[["섹션","선반","칸","분류","이름","양","재주문 기준","메모"]];
   for(const sec of SECTIONS)
     for(const [key,shelf,tier] of AREAS)
       for(const it of sorted(items.filter(x=>(x.section||"창고 A")===sec&&x.area_key===key)))
         rows.push([sec,shelf,tier,categoryOf(it)[1],it.name,fmtAmount(it),
-          it.reorder_threshold==null?"":it.reorder_threshold]);
+          it.reorder_threshold==null?"":it.reorder_threshold,it.memo||""]);
   const csv="\ufeff"+rows.map(r=>r.map(c=>`"${String(c).replace(/"/g,'""')}"`).join(",")).join("\r\n");
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
